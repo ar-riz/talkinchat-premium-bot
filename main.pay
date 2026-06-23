@@ -1,0 +1,54 @@
+from fastapi import FastAPI, Request
+import requests
+import time
+import uvicorn
+
+app = FastAPI()
+
+# TalkinChat Configuration
+TALKINCHAT_API_URL = "https://talkinchat.com" 
+TALKINCHAT_BOT_TOKEN = "YOUR_TALKINCHAT_BOT_TOKEN" # Isko baad me change karenge
+
+BAD_WORDS = ["abuse1", "gali2", "abuse3"]
+user_message_timestamps = {}
+
+def take_action(action_type, user_id, room_id):
+    headers = {"Authorization": f"Bearer {TALKINCHAT_BOT_TOKEN}"}
+    if action_type == "warn":
+        payload = {"room_id": room_id, "text": f"⚠️ @{user_id} Kripya tameez se baat karein! Bad words allowed nahi hain."}
+        requests.post(f"{TALKINCHAT_API_URL}/send_message", json=payload, headers=headers)
+    elif action_type == "ban":
+        payload = {"room_id": room_id, "user_id": user_id, "reason": "Spamming/Flooding"}
+        requests.post(f"{TALKINCHAT_API_URL}/ban_user", json=payload, headers=headers)
+
+@app.post("/webhook")
+async def webhook(request: Request):
+    data = await request.json()
+    user_id = data.get("message", {}).get("sender_id")
+    room_id = data.get("message", {}).get("room_id")
+    message_text = data.get("message", {}).get("text", "").lower()
+    
+    if not user_id or not room_id:
+        return {"status": "ignored"}
+
+    current_time = time.time()
+
+    # Flood Control Logic (3 second me 4 se zyada message = BAN)
+    if user_id not in user_message_timestamps:
+        user_message_timestamps[user_id] = []
+    user_message_timestamps[user_id] = [t for t in user_message_timestamps[user_id] if current_time - t < 3]
+    user_message_timestamps[user_id].append(current_time)
+    
+    if len(user_message_timestamps[user_id]) > 4:
+        take_action("ban", user_id, room_id)
+        return {"status": "banned"}
+
+    # Bad Words Logic
+    if any(bad_word in message_text for bad_word in BAD_WORDS):
+        take_action("warn", user_id, room_id)
+        return {"status": "warned"}
+
+    return {"status": "ok"}
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
